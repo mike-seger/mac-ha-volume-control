@@ -12,13 +12,13 @@ final class DeviceRowView: NSView {
 
     private let titleLabel = NSTextField(labelWithString: "")
     private let statusLabel = NSTextField(labelWithString: "")
-    private let slider = NSSlider()
+    private let slider = VolumeSlider()
     private let lowButton = NSButton()
     private let highButton = NSButton()
     private let powerButton = NSButton()
 
     private static let rowWidth: CGFloat = 300
-    private static let rowHeight: CGFloat = 64
+    private static let rowHeight: CGFloat = 68
 
     init(device: Device) {
         self.device = device
@@ -45,7 +45,7 @@ final class DeviceRowView: NSView {
         slider.minValue = 0
         slider.target = self
         slider.action = #selector(sliderMoved(_:))
-        slider.isContinuous = false
+        slider.setAccessibilityRole(.slider)
 
         configure(lowButton, symbol: "speaker.fill", pointSize: 12,
                   description: "Volume down", action: #selector(lowTapped))
@@ -68,7 +68,7 @@ final class DeviceRowView: NSView {
             statusLabel.trailingAnchor.constraint(lessThanOrEqualTo: powerButton.leadingAnchor, constant: -8),
 
             powerButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            powerButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor, constant: -1),
+            powerButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor, constant: -3),
             powerButton.widthAnchor.constraint(equalToConstant: 22),
             powerButton.heightAnchor.constraint(equalToConstant: 22),
 
@@ -121,6 +121,7 @@ final class DeviceRowView: NSView {
         slider.doubleValue = device.volume
         slider.isEnabled = device.isAvailable
         slider.alphaValue = active ? 1 : 0.4
+        slider.setAccessibilityLabel("Volume for \(device.name)")
         lowButton.isEnabled = device.isAvailable && device.volume > 0
         highButton.isEnabled = device.isAvailable && device.volume < device.maxVolume
         let speakerTint: NSColor = active ? .secondaryLabelColor : .disabledControlTextColor
@@ -137,9 +138,8 @@ final class DeviceRowView: NSView {
 
     // MARK: - Actions
 
-    @objc private func sliderMoved(_ sender: NSSlider) {
-        let newValue = (sender.doubleValue * 2).rounded() / 2
-        onVolumeChange?(newValue)
+    @objc private func sliderMoved(_ sender: VolumeSlider) {
+        onVolumeChange?((sender.doubleValue * 2).rounded() / 2)
     }
 
     @objc private func lowTapped() {
@@ -152,5 +152,92 @@ final class DeviceRowView: NSView {
 
     @objc private func powerTapped() {
         onPowerToggle?()
+    }
+}
+
+/// Accent-tinted slider used inside the menu. `NSSlider` draws an untinted
+/// gray track inside menu item views, so this control draws the filled track
+/// itself (blue level to the left of the thumb, like System Settings → Sound).
+private final class VolumeSlider: NSControl {
+
+    var minValue: Double = 0
+    var maxValue: Double = 98
+    private var currentValue: Double = 0
+    override var doubleValue: Double {
+        get { currentValue }
+        set {
+            currentValue = min(maxValue, max(minValue, newValue))
+            needsDisplay = true
+        }
+    }
+
+    private let knobRadius: CGFloat = 9
+    private let trackHeight: CGFloat = 4
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric, height: 20)
+    }
+
+    override var acceptsFirstResponder: Bool { true }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let trackY = bounds.midY - trackHeight / 2
+        let trackRect = NSRect(x: 0, y: trackY, width: bounds.width, height: trackHeight)
+        NSColor(calibratedWhite: 1, alpha: 0.16).setFill()
+        NSBezierPath(roundedRect: trackRect, xRadius: trackHeight / 2, yRadius: trackHeight / 2).fill()
+
+        let span = maxValue - minValue
+        let fraction = span > 0 ? CGFloat((doubleValue - minValue) / span) : 0
+        let clampedFraction = min(1, max(0, fraction))
+        let knobCenterX = knobRadius + clampedFraction * (bounds.width - 2 * knobRadius)
+
+        if knobCenterX > 0 {
+            let fillRect = NSRect(x: 0, y: trackY, width: knobCenterX, height: trackHeight)
+            NSColor.controlAccentColor.setFill()
+            NSBezierPath(roundedRect: fillRect, xRadius: trackHeight / 2, yRadius: trackHeight / 2).fill()
+        }
+
+        let knobRect = NSRect(x: knobCenterX - knobRadius, y: bounds.midY - knobRadius,
+                              width: knobRadius * 2, height: knobRadius * 2)
+        NSGraphicsContext.saveGraphicsState()
+        let shadow = NSShadow()
+        shadow.shadowBlurRadius = 2
+        shadow.shadowOffset = NSSize(width: 0, height: -1)
+        shadow.shadowColor = NSColor(calibratedWhite: 0, alpha: 0.35)
+        shadow.set()
+        NSColor.white.setFill()
+        NSBezierPath(ovalIn: knobRect).fill()
+        NSGraphicsContext.restoreGraphicsState()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard isEnabled else { return }
+        updateValue(with: event, notify: false)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard isEnabled else { return }
+        updateValue(with: event, notify: false)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard isEnabled else { return }
+        updateValue(with: event, notify: true)
+    }
+
+    private func updateValue(with event: NSEvent, notify: Bool) {
+        let point = convert(event.locationInWindow, from: nil)
+        let usableWidth = bounds.width - 2 * knobRadius
+        guard usableWidth > 0 else { return }
+        let fraction = min(1, max(0, (point.x - knobRadius) / usableWidth))
+        let raw = minValue + Double(fraction) * (maxValue - minValue)
+        doubleValue = min(maxValue, max(minValue, (raw * 2).rounded() / 2))
+        if notify, let action = action {
+            _ = sendAction(action, to: target)
+        }
     }
 }
