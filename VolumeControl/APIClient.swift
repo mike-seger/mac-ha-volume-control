@@ -31,7 +31,11 @@ final class HomeAssistantClient {
     private var nextID = 1
     private var pending: [Int: (Result<Any, Error>) -> Void] = [:]
     private var reconnectWorkItem: DispatchWorkItem?
-    private var devicesByID = Dictionary(uniqueKeysWithValues: Device.receivers.map { ($0.id, $0) })
+    private var rawStates: [String: [String: Any]] = [:]
+    private var entityRegistry: [[String: Any]]?
+    private var deviceRegistry: [[String: Any]]?
+    private var areaRegistry: [[String: Any]]?
+    private var currentDevices: [Device] = Device.receivers
 
     private init() {
         let config = URLSessionConfiguration.default
@@ -59,7 +63,11 @@ final class HomeAssistantClient {
     /// Re-reads the token from the Keychain and reconnects (after "Set Token…").
     func reconnect() {
         tokenRejected = false
-        devicesByID = Dictionary(uniqueKeysWithValues: Device.receivers.map { ($0.id, $0) })
+        rawStates = [:]
+        entityRegistry = nil
+        deviceRegistry = nil
+        areaRegistry = nil
+        currentDevices = Device.receivers
         publishDevices()
         guard token != nil else {
             cancelReconnect()
@@ -70,13 +78,16 @@ final class HomeAssistantClient {
         connect()
     }
 
-    /// Re-requests the current states when connected; starts connecting otherwise.
+    /// Re-requests states and Home Assistant registries when connected;
+    /// starts connecting otherwise.
     func refresh() {
         guard isAuthenticated else {
             if task == nil && !tokenRejected { start() }
             return
         }
-        requestStates()
+        reloadRegistries { [weak self] in
+            self?.requestStates()
+        }
     }
 
     func setVolume(deviceID: String, value: Double) {
@@ -186,28 +197,56 @@ final class HomeAssistantClient {
     private func handleAuthenticated() {
         isAuthenticated = true
         onStatus?(.connected)
-        requestStates()
-
-        let id = nextRequestID()
-        pending[id] = { [weak self] result in
+        request("subscribe_events", payload: ["event_type": "state_changed"]) { [weak self] result in
             if case .failure(let error) = result {
                 self?.onError?(error.localizedDescription)
             }
         }
-        send(["id": id, "type": "subscribe_events", "event_type": "state_changed"])
+        refresh()
+    }
+
+    private func request(_ type: String, payload: [String: Any] = [:],
+                         completion: @escaping (Result<Any, Error>) -> Void) {
+        let id = nextRequestID()
+        pending[id] = completion
+        var message = payload
+        message["id"] = id
+        message["type"] = type
+        send(message)
+    }
+
+    /// Reloads the entity/device/area registries so renamed entities and
+    /// reassigned rooms are picked up. Failures are ignored; matching then
+    /// falls back to states and the static receiver list.
+    private func reloadRegistries(completion: @escaping () -> Void) {
+        request("config/entity_registry/list") { [weak self] result in
+            guard let self = self else { return }
+            self.entityRegistry = (try? result.get()) as? [[String: Any]]
+            self.request("config/device_registry/list") { deviceResult in
+                self.deviceRegistry = (try? deviceResult.get()) as? [[String: Any]]
+                self.request("config/area_registry/list") { areaResult in
+                    self.areaRegistry = (try? areaResult.get()) as? [[String: Any]]
+                    completion()
+                }
+            }
+        }
     }
 
     private func requestStates() {
-        let id = nextRequestID()
-        pending[id] = { [weak self] result in
+        request("get_states") { [weak self] result in
+            guard let self = self else { return }
             switch result {
             case .success(let value):
-                self?.apply(states: value)
+                let states = value as? [[String: Any]] ?? []
+                self.rawStates = Dictionary(uniqueKeysWithValues: states.compactMap { state in
+                    guard let entityID = state["entity_id"] as? String else { return nil }
+                    return (entityID, state)
+                })
+                self.rebuildDevices()
             case .failure(let error):
-                self?.onError?(error.localizedDescription)
+                self.onError?(error.localizedDescription)
             }
         }
-        send(["id": id, "type": "get_states"])
     }
 
     private func callService(_ domain: String, _ service: String, _ serviceData: [String: Any]) {
@@ -255,28 +294,117 @@ final class HomeAssistantClient {
 
     // MARK: - State updates
 
-    private func apply(states: Any) {
-        guard let states = states as? [[String: Any]] else { return }
-        for state in states {
-            guard let entityID = state["entity_id"] as? String,
-                  let template = devicesByID[entityID] else { continue }
-            devicesByID[entityID] = Device.from(state: state, entityID: entityID, matching: template)
-        }
-        publishDevices()
-    }
-
     private func handleEvent(_ event: [String: Any]?) {
         guard let event = event,
               event["event_type"] as? String == "state_changed",
               let data = event["data"] as? [String: Any],
               let entityID = data["entity_id"] as? String,
-              let template = devicesByID[entityID],
-              let newState = data["new_state"] as? [String: Any] else { return }
-        devicesByID[entityID] = Device.from(state: newState, entityID: entityID, matching: template)
+              entityID.hasPrefix("media_player.") else { return }
+        if let newState = data["new_state"] as? [String: Any] {
+            rawStates[entityID] = newState
+        } else {
+            rawStates.removeValue(forKey: entityID)
+        }
+        rebuildDevices()
+    }
+
+    private func rebuildDevices() {
+        let entities = Dictionary(uniqueKeysWithValues: (entityRegistry ?? []).compactMap { entity -> (String, [String: Any])? in
+            guard let entityID = entity["entity_id"] as? String else { return nil }
+            return (entityID, entity)
+        })
+        let devices = Dictionary(uniqueKeysWithValues: (deviceRegistry ?? []).compactMap { device -> (String, [String: Any])? in
+            guard let deviceID = device["id"] as? String else { return nil }
+            return (deviceID, device)
+        })
+        let areas = Dictionary(uniqueKeysWithValues: (areaRegistry ?? []).compactMap { area -> (String, String)? in
+            guard let areaID = area["area_id"] as? String, let name = area["name"] as? String else { return nil }
+            return (areaID, name)
+        })
+
+        currentDevices = Device.receivers.map { template in
+            let keyword = template.name.split(separator: " ").first.map { $0.lowercased() }
+            guard let entityID = resolveEntityID(for: template, keyword: keyword,
+                                                 entities: entities, devices: devices) else {
+                var unavailable = template
+                unavailable.isAvailable = false
+                return unavailable
+            }
+            var device = template
+            device.id = entityID
+
+            if let entity = entities[entityID] {
+                let deviceEntry = (entity["device_id"] as? String).flatMap { devices[$0] }
+                let areaID = (entity["area_id"] as? String) ?? (deviceEntry?["area_id"] as? String)
+                if let areaID = areaID, let areaName = areas[areaID] {
+                    device.room = areaName
+                }
+            }
+
+            let state = rawStates[entityID] ?? ["state": "unavailable"]
+            return Device.from(state: state, entityID: entityID, matching: device)
+        }
         publishDevices()
     }
 
+    /// Matches each configured receiver to its current Home Assistant entity.
+    /// Prefers an exact entity id, then a `denonavr` entity whose id/name/model
+    /// contains the receiver keyword, then states as a fallback.
+    private func resolveEntityID(for template: Device, keyword: String?,
+                                 entities: [String: [String: Any]],
+                                 devices: [String: [String: Any]]) -> String? {
+        if rawStates[template.id] != nil || entities[template.id] != nil {
+            return template.id
+        }
+        guard let keyword = keyword else { return nil }
+
+        var candidates: [[String: Any]] = []
+        for entity in entities.values {
+            guard let entityID = entity["entity_id"] as? String,
+                  entityID.hasPrefix("media_player.") else { continue }
+            // The HEOS media players report a separate volume and are not the receivers.
+            if let platform = (entity["platform"] as? String)?.lowercased(), platform != "denonavr" {
+                continue
+            }
+            var haystack = [entityID]
+            for key in ["name", "original_name"] {
+                if let value = entity[key] as? String { haystack.append(value) }
+            }
+            if let deviceID = entity["device_id"] as? String, let device = devices[deviceID] {
+                for key in ["name", "name_by_user", "model"] {
+                    if let value = device[key] as? String { haystack.append(value) }
+                }
+            }
+            if haystack.contains(where: { $0.lowercased().contains(keyword) }) {
+                candidates.append(entity)
+            }
+        }
+        if let match = preferredCandidate(from: candidates) {
+            return match["entity_id"] as? String
+        }
+
+        let stateCandidates: [[String: Any]] = rawStates.compactMap { entityID, state in
+            guard entityID.hasPrefix("media_player.") else { return nil }
+            let attributes = state["attributes"] as? [String: Any] ?? [:]
+            let friendlyName = (attributes["friendly_name"] as? String)?.lowercased() ?? ""
+            guard entityID.lowercased().contains(keyword) || friendlyName.contains(keyword) else { return nil }
+            return ["entity_id": entityID]
+        }
+        return preferredCandidate(from: stateCandidates)?["entity_id"] as? String
+    }
+
+    private func preferredCandidate(from candidates: [[String: Any]]) -> [String: Any]? {
+        candidates.sorted { lhs, rhs in
+            let left = (lhs["entity_id"] as? String) ?? ""
+            let right = (rhs["entity_id"] as? String) ?? ""
+            let leftIsZone = left.contains("zone")
+            let rightIsZone = right.contains("zone")
+            if leftIsZone != rightIsZone { return !leftIsZone }
+            return left < right
+        }.first
+    }
+
     private func publishDevices() {
-        onDevices?(Device.receivers.compactMap { devicesByID[$0.id] })
+        onDevices?(currentDevices)
     }
 }

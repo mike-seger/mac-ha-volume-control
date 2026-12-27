@@ -1,5 +1,7 @@
 # Volume Control (menu bar app)
 
+<img src="docs/menu-dropdown.png" width="352" alt="Volume control menu dropdown">
+
 A menu-bar-only macOS app that reproduces the dashboard from
 `server1.net128.com/autohome/dashboards/volume.html` as a native dropdown,
 with a volume slider for each receiver.
@@ -77,7 +79,9 @@ does not scrape or embed the page:
   it's stored in the macOS Keychain.
 - **State** — `get_states` after auth, then `subscribe_events` for
   `state_changed` so changes made in Home Assistant or the web page show up
-  live. A 30-second `get_states` refresh runs as a safety net.
+  live. A 30-second refresh also reloads the entity/device/area registries
+  (`config/*_registry/list`) so rooms reassigned in Home Assistant and
+  renamed entities are picked up automatically.
 - **Control** — `call_service` for `media_player.volume_set`
   (`volume_level` 0…0.98), `media_player.turn_on`, and
   `media_player.turn_off`. Volume is 0…98 in 0.5 steps, like the web page's
@@ -85,10 +89,14 @@ does not scrape or embed the page:
 
 What to edit if your setup changes:
 
-- **`Device.swift`** — the `receivers` list maps Home Assistant entity IDs
-  (`media_player.5_bedroom_2_marantz_nr1509`,
-  `media_player.living_room_denon_x1400h`) to the names/rooms shown in the
-  menu. Update it if the web page's `RECEIVERS` list changes.
+- **`Device.swift`** — the `receivers` list defines the two display names
+  (`marantz nr-1509`, `denon avr-x1400h`) and fallback entity IDs/rooms. At
+  runtime each receiver is matched to its current Home Assistant entity
+  (preferring `denonavr` entities whose id/name/model contains the first
+  word of the display name), and its room comes from the entity/device area
+  in the area registry — so renaming an entity or moving a device to another
+  room needs no code change. Update the list only if you add or replace a
+  receiver entirely.
 - **`APIClient.swift`** — `HomeAssistantClient.websocketURL` if Home
   Assistant is reached on a different host or path.
 
