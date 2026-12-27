@@ -4,7 +4,27 @@
 
 A menu-bar-only macOS app that reproduces the dashboard from
 `server1.net128.com/autohome/dashboards/volume.html` as a native dropdown,
-with a volume slider for each receiver.
+with controls for each receiver.
+
+### Menu layout
+
+- **Header** — one line: `volume control` followed by the update time (e.g.
+  `· 10:33:19`), or `disconnected` when offline.
+- **Receiver rows** — device name, dimmed room/status text, a right-aligned
+  power button (`media_player.turn_on` / `turn_off`), and a custom volume
+  slider:
+  - thin rounded gray track with an accent-blue filled portion from the left
+    edge to a white circular thumb (drawn by a custom `VolumeSlider`, since
+    `NSSlider` renders untinted inside menu item views)
+  - a small speaker icon button (`speaker.fill`) on the left and a
+    speaker-with-waves button (`speaker.wave.3.fill`) on the right, which
+    step the volume by ∓1
+  - snaps to 0.5 steps and sends `media_player.volume_set` on release
+  - when a receiver is off, the name, room/status text, speaker buttons,
+    power button, and slider thumb are all dimmed to the same disabled gray
+    (slider at 40% opacity)
+- **Menu items** — `Refresh` (⌘R), `Configuration…` (⌘,),
+  and `Quit Volume Control` (⌘Q).
 
 ## Open & run
 
@@ -12,9 +32,12 @@ with a volume slider for each receiver.
 2. Select the **VolumeControl** scheme, choose "My Mac" as the run destination.
 3. Press **Run** (⌘R). You'll get a speaker icon in the menu bar — click it to
    see the dropdown.
-4. Click **Set Token…** and paste a Home Assistant long-lived access token
-   (Home Assistant → Profile → Security → Long-lived access tokens). Until a
-   token is set, rows show `—` and controls are disabled.
+4. Click **Configuration…** and fill in the Home Assistant WebSocket URL,
+   a long-lived access token (Home Assistant → Profile → Security →
+   Long-lived access tokens), volume max, and the receivers (display name,
+   entity ID, room). The dialog opens pre-filled with the current/default
+   configuration. Until a token is set, rows show `—` and controls are
+   disabled.
 5. Xcode will ask you to pick a signing team the first time — any free
    Apple ID team works for local/personal use.
 
@@ -73,32 +96,50 @@ The app speaks the same API the working web dashboard
 (`https://server1.net128.com/autohome/dashboards/volume.html`) uses — it
 does not scrape or embed the page:
 
-- **WebSocket** — `wss://server1.net128.com/lan/ha-01:8124/api/websocket`,
-  authenticated with a Home Assistant long-lived access token (the same
-  token the web page keeps in `localStorage`). Paste it with **Set Token…**;
-  it's stored in the macOS Keychain.
+- **WebSocket** — configured in **Configuration…** (defaults to
+  `wss://server1.net128.com/lan/ha-01:8124/api/websocket`), authenticated
+  with a Home Assistant long-lived access token. The token is stored in the
+  macOS Keychain; the URL, volume max, and receiver list are stored in
+  `UserDefaults`.
 - **State** — `get_states` after auth, then `subscribe_events` for
   `state_changed` so changes made in Home Assistant or the web page show up
   live. A 30-second refresh also reloads the entity/device/area registries
   (`config/*_registry/list`) so rooms reassigned in Home Assistant and
   renamed entities are picked up automatically.
 - **Control** — `call_service` for `media_player.volume_set`
-  (`volume_level` 0…0.98), `media_player.turn_on`, and
-  `media_player.turn_off`. Volume is 0…98 in 0.5 steps, like the web page's
-  slider. The muted state is shown in the row's status text.
+  (`volume_level` = UI volume / 100), `media_player.turn_on`, and
+  `media_player.turn_off`. The UI volume scale is 0…volume max (default 98,
+  configurable) in 0.5 steps. The muted state is shown in the row's status
+  text.
 
-What to edit if your setup changes:
+## Configuration
 
-- **`Device.swift`** — the `receivers` list defines the two display names
-  (`marantz nr-1509`, `denon avr-x1400h`) and fallback entity IDs/rooms. At
-  runtime each receiver is matched to its current Home Assistant entity
-  (preferring `denonavr` entities whose id/name/model contains the first
-  word of the display name), and its room comes from the entity/device area
-  in the area registry — so renaming an entity or moving a device to another
-  room needs no code change. Update the list only if you add or replace a
-  receiver entirely.
-- **`APIClient.swift`** — `HomeAssistantClient.websocketURL` if Home
-  Assistant is reached on a different host or path.
+Choose **Configuration…** (⌘,) in the menu to open the configuration window:
+
+<img src="docs/configuration-dialog.png" width="560" alt="Volume Control configuration dialog">
+
+It can change:
+
+- **Home Assistant WebSocket URL** — e.g.
+  `wss://<your-ha-host>/api/websocket` (must be `ws://` or `wss://`).
+- **Long-lived access token** — stored in the macOS Keychain. An admin token
+  is needed for automatic room/name discovery via the entity/device/area
+  registries; clearing the field removes the stored token.
+- **Volume max** — UI slider maximum (`1…100`, default `98`); HA's
+  `volume_level` is `0…1` and is mapped as `volume / 100`.
+- **Receivers** — add, remove, or edit rows with display name, entity ID
+  (`media_player.…`), and fallback room.
+
+At runtime each configured receiver is matched to its current Home Assistant
+entity: exact entity ID first, then a `denonavr` entity whose id/name/model
+contains the first word of the display name (HEOS entities are ignored), and
+finally state/friendly-name matching. The room shown comes from the entity's
+or device's area in the area registry, falling back to the configured room.
+Saving the dialog reconnects immediately.
+
+Defaults (matching the original setup) live in `AppConfig.default` in
+`Configuration.swift`; the saved configuration lives in `UserDefaults` under
+`appConfig`.
 
 ## How it's built
 
@@ -110,12 +151,17 @@ What to edit if your setup changes:
   states when the menu opens.
 - `DeviceRowView.swift` — a custom `NSView` (device name + status + volume
   slider) set as the `view` of an `NSMenuItem`, which is how you get
-  non-text, interactive rows inside a normal dropdown menu.
-- `Device.swift` — the receiver model, the configured receiver list, and
-  parsing of Home Assistant state objects.
+  non-text, interactive rows inside a normal dropdown menu. Includes the
+  custom `VolumeSlider` (accent-blue filled track, white thumb), speaker
+  step buttons, and the power button, plus the off/unavailable dimming.
+- `Configuration.swift` — `AppConfig`/`ConfigStore` (UserDefaults defaults and
+  persistence) and the Configuration window with URL, token, volume max, and
+  receiver rows.
+- `Device.swift` — the receiver model and parsing of Home Assistant state
+  objects.
 - `APIClient.swift` — `HomeAssistantClient`: WebSocket auth handshake,
-  `get_states`, `state_changed` subscription, `call_service`, and
-  reconnect logic.
+  `get_states`, `state_changed` subscription, entity/device/area registry
+  resolution, `call_service`, and reconnect logic.
 - `KeychainStore.swift` — tiny wrapper for storing the access token securely.
 
 ## Notes

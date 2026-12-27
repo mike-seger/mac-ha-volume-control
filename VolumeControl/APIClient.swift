@@ -16,7 +16,6 @@ final class HomeAssistantClient {
     }
 
     static let shared = HomeAssistantClient()
-    static let websocketURL = URL(string: "wss://server1.net128.com/lan/ha-01:8124/api/websocket")!
     private static let reconnectDelay: TimeInterval = 4
     private static let requestTimeout: TimeInterval = 8
 
@@ -35,12 +34,16 @@ final class HomeAssistantClient {
     private var entityRegistry: [[String: Any]]?
     private var deviceRegistry: [[String: Any]]?
     private var areaRegistry: [[String: Any]]?
-    private var currentDevices: [Device] = Device.receivers
+    private var config: AppConfig
+    private var currentDevices: [Device]
 
     private init() {
-        let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = Self.requestTimeout
-        session = URLSession(configuration: config, delegate: nil, delegateQueue: .main)
+        let loaded = ConfigStore.load()
+        config = loaded
+        currentDevices = Device.placeholders(from: loaded)
+        let sessionConfig = URLSessionConfiguration.default
+        sessionConfig.timeoutIntervalForRequest = Self.requestTimeout
+        session = URLSession(configuration: sessionConfig, delegate: nil, delegateQueue: .main)
     }
 
     private var token: String? {
@@ -60,14 +63,20 @@ final class HomeAssistantClient {
         connect()
     }
 
-    /// Re-reads the token from the Keychain and reconnects (after "Set Token…").
+    /// Re-reads configuration and the keychain token, then reconnects.
+    func reloadConfiguration() {
+        reconnect()
+    }
+
+    /// Re-reads the token/config from storage and reconnects.
     func reconnect() {
         tokenRejected = false
         rawStates = [:]
         entityRegistry = nil
         deviceRegistry = nil
         areaRegistry = nil
-        currentDevices = Device.receivers
+        config = ConfigStore.load()
+        currentDevices = Device.placeholders(from: config)
         publishDevices()
         guard token != nil else {
             cancelReconnect()
@@ -91,7 +100,7 @@ final class HomeAssistantClient {
     }
 
     func setVolume(deviceID: String, value: Double) {
-        let level = min(1, Device.clampVolume(value) / 100)
+        let level = min(1, max(0, value) / 100)
         callService("media_player", "volume_set", [
             "entity_id": deviceID,
             "volume_level": level
@@ -111,9 +120,17 @@ final class HomeAssistantClient {
     private func connect() {
         cancelReconnect()
         disconnect()
+        guard let url = URL(string: config.websocketURL),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "ws" || scheme == "wss",
+              url.host != nil else {
+            onError?("Invalid WebSocket URL in configuration")
+            onStatus?(.disconnected)
+            return
+        }
         onStatus?(.connecting)
 
-        let socket = session.webSocketTask(with: Self.websocketURL)
+        let socket = session.webSocketTask(with: url)
         task = socket
         socket.resume()
         receiveNext(on: socket)
@@ -322,7 +339,7 @@ final class HomeAssistantClient {
             return (areaID, name)
         })
 
-        currentDevices = Device.receivers.map { template in
+        currentDevices = Device.placeholders(from: config).map { template in
             let keyword = template.name.split(separator: " ").first.map { $0.lowercased() }
             guard let entityID = resolveEntityID(for: template, keyword: keyword,
                                                  entities: entities, devices: devices) else {

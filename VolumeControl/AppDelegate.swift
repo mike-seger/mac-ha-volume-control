@@ -4,12 +4,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private var statusItem: NSStatusItem!
     private var menu: NSMenu!
-    private var devices: [Device] = Device.receivers
+    private var devices: [Device] = Device.placeholders(from: ConfigStore.load())
     private var rowViews: [String: DeviceRowView] = [:]
     private var refreshTimer: Timer?
+    private var configurationController: ConfigurationController?
 
     private let refreshItem = NSMenuItem(title: "Refresh", action: #selector(refreshTapped), keyEquivalent: "r")
-    private let tokenItem = NSMenuItem(title: "Set Token…", action: #selector(tokenTapped), keyEquivalent: "")
+    private let configurationItem = NSMenuItem(title: "Configuration…", action: #selector(configurationTapped), keyEquivalent: ",")
     private let headerItem = NSMenuItem()
     private let headerView = MenuHeaderView()
 
@@ -25,7 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         headerItem.view = headerView
 
         refreshItem.target = self
-        tokenItem.target = self
+        configurationItem.target = self
 
         HomeAssistantClient.shared.onDevices = { [weak self] fetched in
             self?.apply(devices: fetched)
@@ -76,7 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         menu.addItem(refreshItem)
-        menu.addItem(tokenItem)
+        menu.addItem(configurationItem)
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Quit Volume Control", action: #selector(quit), keyEquivalent: "q"))
     }
@@ -154,27 +155,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         fetchLatest()
     }
 
-    @objc private func tokenTapped() {
-        let alert = NSAlert()
-        alert.messageText = "Home Assistant Access Token"
-        alert.informativeText = "Paste a long-lived access token from Home Assistant (Profile → Security → Long-lived access tokens)."
-        alert.addButton(withTitle: "Save")
-        alert.addButton(withTitle: "Cancel")
-
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
-        field.stringValue = KeychainStore.load() ?? ""
-        field.placeholderString = "token"
-        alert.accessoryView = field
-
-        if alert.runModal() == .alertFirstButtonReturn {
-            let value = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            if value.isEmpty {
+    @objc private func configurationTapped() {
+        let controller = ConfigurationController(config: ConfigStore.load(),
+                                                 token: KeychainStore.load() ?? "") { config, token in
+            ConfigStore.save(config)
+            if token.isEmpty {
                 KeychainStore.clear()
             } else {
-                KeychainStore.save(value)
+                KeychainStore.save(token)
             }
-            HomeAssistantClient.shared.reconnect()
+            HomeAssistantClient.shared.reloadConfiguration()
         }
+        configurationController = controller
+        controller.runModal()
+        configurationController = nil
     }
 
     @objc private func quit() {

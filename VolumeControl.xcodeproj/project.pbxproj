@@ -13,6 +13,7 @@
 		9E34D1010E88462BBBAADC80 /* KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21E78ABA44E64164A7EDDAC4 /* KeychainStore.swift */; };
 		BF7B21A444524C61B9033ED4 /* APIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B6D678ECF684A43B4756888 /* APIClient.swift */; };
 		908C62710F804FB18A55CC50 /* DeviceRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 672AA51943F94B258E10715F /* DeviceRowView.swift */; };
+		C0FFEE1234567890ABCDEF03 /* Configuration.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0FFEE1234567890ABCDEF04 /* Configuration.swift */; };
 		C0FFEE1234567890ABCDEF01 /* AppIcon.icns in Resources */ = {isa = PBXBuildFile; fileRef = C0FFEE1234567890ABCDEF02 /* AppIcon.icns */; };
 /* End PBXBuildFile section */
 
@@ -25,6 +26,7 @@
 		672AA51943F94B258E10715F /* DeviceRowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceRowView.swift; sourceTree = "<group>"; };
 		0AAB541F31A9426CA8E630CA /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		C0FFEE1234567890ABCDEF02 /* AppIcon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; path = AppIcon.icns; sourceTree = "<group>"; };
+		C0FFEE1234567890ABCDEF04 /* Configuration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Configuration.swift; sourceTree = "<group>"; };
 		08C97C72E0AD41ED835EA331 /* VolumeControl.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = VolumeControl.entitlements; sourceTree = "<group>"; };
 		BCC9E79084F14A388ECEF349 /* VolumeControl.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = VolumeControl.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -57,6 +59,7 @@
 				4B6D678ECF684A43B4756888 /* APIClient.swift */,
 				21E78ABA44E64164A7EDDAC4 /* KeychainStore.swift */,
 				672AA51943F94B258E10715F /* DeviceRowView.swift */,
+				C0FFEE1234567890ABCDEF04 /* Configuration.swift */,
 				C0FFEE1234567890ABCDEF02 /* AppIcon.icns */,
 				0AAB541F31A9426CA8E630CA /* Info.plist */,
 				08C97C72E0AD41ED835EA331 /* VolumeControl.entitlements */,
@@ -147,6 +150,7 @@
 				9E34D1010E88462BBBAADC80 /* KeychainStore.swift in Sources */,
 				BF7B21A444524C61B9033ED4 /* APIClient.swift in Sources */,
 				908C62710F804FB18A55CC50 /* DeviceRowView.swift in Sources */,
+				C0FFEE1234567890ABCDEF03 /* Configuration.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
