@@ -2,9 +2,10 @@
 
 <img src="docs/menu-dropdown.png" width="352" alt="Volume control menu dropdown">
 
-A menu-bar-only macOS app that reproduces the dashboard from
-`server1.net128.com/autohome/dashboards/volume.html` as a native dropdown,
-with controls for each receiver.
+A menu-bar-only macOS app for controlling Home Assistant media players
+(receivers) from a native dropdown: per-receiver volume sliders with speaker
+step buttons, a power toggle, and live state updates over Home Assistant's
+WebSocket API.
 
 ### Menu layout
 
@@ -92,9 +93,9 @@ Notes on the CLI builds:
 
 ## How it talks to Home Assistant
 
-The app speaks the same API the working web dashboard
-(`https://server1.net128.com/autohome/dashboards/volume.html`) uses — it
-does not scrape or embed the page:
+A menubar widget to control the audio volume of devices through HomeAssistant. 
+
+E.g. a receiver connected through TOSLink whose volume cannot be controlled via the system volume control:
 
 - **WebSocket** — configured in **Configuration…** (defaults to
   `wss://server1.net128.com/lan/ha-01:8124/api/websocket`), authenticated
@@ -102,8 +103,8 @@ does not scrape or embed the page:
   macOS Keychain; the URL, volume max, and receiver list are stored in
   `UserDefaults`.
 - **State** — `get_states` after auth, then `subscribe_events` for
-  `state_changed` so changes made in Home Assistant or the web page show up
-  live. A 30-second refresh also reloads the entity/device/area registries
+  `state_changed` so changes made in Home Assistant or any other client show
+  up live. A 30-second refresh also reloads the entity/device/area registries
   (`config/*_registry/list`) so rooms reassigned in Home Assistant and
   renamed entities are picked up automatically.
 - **Control** — `call_service` for `media_player.volume_set`
@@ -137,9 +138,8 @@ finally state/friendly-name matching. The room shown comes from the entity's
 or device's area in the area registry, falling back to the configured room.
 Saving the dialog reconnects immediately.
 
-Defaults (matching the original setup) live in `AppConfig.default` in
-`Configuration.swift`; the saved configuration lives in `UserDefaults` under
-`appConfig`.
+Example defaults live in `AppConfig.default` in `Configuration.swift`; the
+saved configuration lives in `UserDefaults` under `appConfig`.
 
 ## How it's built
 
