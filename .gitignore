@@ -1,0 +1,54 @@
+# macOS metadata
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.Spotlight-V100
+.Trashes
+.fseventsd
+
+# Build output
+build/
+DerivedData/
+*.xcarchive
+*.xcresult
+*.dSYM
+*.iconset/
+
+# Swift Package Manager
+.build/
+.swiftpm/
+
+# Xcode user-specific state
+xcuserdata/
+*.xcuserstate
+*.xcscmblueprint
+*.xccheckout
+*.moved-aside
+timeline.xctimeline
+
+# Logs and temporary files
+*.log
+*.tmp
+*.swp
+*~
+.idea/
+
+# Possible secrets and credentials
+# (the Home Assistant token is stored in the macOS Keychain, not in the repo)
+.env
+.env.*
+secrets/
+*.token
+token.*
+*_token
+*_token.*
+*.secret
+credentials.*
+*.p8
+*.p12
+*.pem
+*.key
+*.cer
+*.mobileprovision
+*.provisionprofile
